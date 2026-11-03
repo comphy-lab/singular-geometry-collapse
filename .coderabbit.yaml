@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-GB"
+early_access: false
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  path_filters:
+    - "!**/*.lock"
+    - "!build/**"
+    - "!dist/**"
+    - "!**/__pycache__/**"
+  path_instructions:
+    - path: "**/*.py"
+      instructions: |
+        Follow AGENTS.md. Check case validation, immutable provenance, output
+        refusal, restart lineage and separation of source and entry points.
+        The scaffold contains no physical solver; do not infer validation from tests.
+  tools:
+    ruff:
+      enabled: true
+    markdownlint:
+      enabled: true
