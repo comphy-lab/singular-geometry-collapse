@@ -32,7 +32,7 @@ def _positive(value: Any) -> bool:
     return _number(value) and value > 0
 
 
-def physics_problems(physics: dict) -> list[str]:
+def physics_problems(physics: dict, expected_problem: str = "collapse") -> list[str]:
     """Every way ``physics`` departs from what the runners read.
 
     Add one check for each physics field a runner reads (``_number`` and ``_positive``
@@ -41,12 +41,12 @@ def physics_problems(physics: dict) -> list[str]:
     at the first.
     """
     problems = []
-    if physics.get("problem") != "collapse":
-        problems.append("physics.problem must be 'collapse'")
+    if physics.get("problem") != expected_problem:
+        problems.append(f"physics.problem must be {expected_problem!r}")
     return problems
 
 
-def case_problems(case: Any) -> list[str]:
+def case_problems(case: Any, expected_problem: str = "collapse") -> list[str]:
     """Every way ``case`` departs from the schema the runners support; empty when it is valid."""
     if not isinstance(case, dict):
         return ["the case is not a JSON object"]
@@ -66,7 +66,7 @@ def case_problems(case: Any) -> list[str]:
         elif geometry.get("coordinates") != COORDINATES[kind]:
             problems.append(f"geometry.coordinates must be {COORDINATES[kind]} for {kind} geometry")
         if kind != "axisymmetric":
-            problems.append("geometry.kind must be 'axisymmetric' for collapse")
+            problems.append(f"geometry.kind must be 'axisymmetric' for {expected_problem}")
         if geometry.get("frame") not in FRAMES:
             problems.append("geometry.frame must be one of " + ", ".join(FRAMES))
     scales = case.get("nondimensionalization")
@@ -80,7 +80,7 @@ def case_problems(case: Any) -> list[str]:
     if not isinstance(physics, dict) or not physics:
         problems.append("physics must be a non-empty object")
     else:
-        problems.extend(physics_problems(physics))
+        problems.extend(physics_problems(physics, expected_problem))
     return problems
 
 

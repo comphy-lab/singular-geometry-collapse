@@ -2,12 +2,10 @@
 
 <!-- documentation-boundary-v1 -->
 
-Read `README.md` for the scaffold status. `collapse.json` is a schema example;
-`solve()` is unimplemented and normal execution is refused before output.
-`--check` verifies the envelope, axisymmetric geometry and collapse labels,
-scale values and runner options, not the physical problem, boundary conditions
-or a solution. Keep the runner's recorded case fields aligned with its
-validated envelope.
+Read `README.md` for the draft stationary initial-flow path and its unverified
+native status. It solves no free-surface evolution. `collapse.json` remains
+an envelope example and the collapse solver is disabled. An input `--check`
+does not verify either a physical state or a native solution.
 
 - Keep reusable code in `src/singular_geometry/`, the runner and case schema
   in `simulationCases/`, and each future verification or validation study in
@@ -19,16 +17,26 @@ validated envelope.
 - Extend case validation with the actual physical and numerical constraints
   as they are implemented. Check incompressibility, flux and interface-stress
   compatibility; distinguish a valid envelope from an admissible flow.
-- A restart must refer to a state attributable to a parent record with the
-  expected schema and the same case, and use its own new or empty output folder. Run
-  metadata cannot serve as a state. These checks do not establish a
-  dynamically equivalent continuation or topology change.
+- Keep geometric rounding separate from flow-core length. Hold the flow's
+  reference angle and degree fixed when comparing initial geometry angles.
+  A potential field is not automatically compatible with finite-viscosity
+  free-surface stresses.
+- The stationary runner has no restart. It accepts an external case and a new
+  or empty external output directory; native execution requires clean committed
+  source, the exact installed pyoomph pin and separate resource admission. It
+  creates an immutable manifest before field output. The collapse runner's
+  restart checks do not establish a dynamically equivalent continuation.
+- The manufactured-reference error limit is an implementation refusal guard,
+  not a scientific convergence criterion. Assess mesh, domain, flux, gauge
+  and annular-window sensitivity before interpreting a field.
 - Provenance marks nonignored untracked files and a live `COMMIT` marker
   inconsistent with the checkout as dirty. Preserve that distinction when
   modifying source or case records.
 - Keep `pyproject.toml` and `uv.lock` consistent. They record a pyoomph pin;
   neither file establishes an installed environment or a native solver choice.
-  Use an already provisioned Python 3.13 for software tests.
+  Use an already provisioned Python 3.13 for software tests. Native BVP tests
+  require installed pyoomph and `SJS_NATIVE_TESTS=1`; enable them only within
+  a separately admitted shared-compute reservation, never in ordinary tests.
 - Treat analytic or independent-discretisation checks as verification and
   independent published comparisons as validation. Report code-to-code
   agreement as such; do not infer physical validity from a passing software

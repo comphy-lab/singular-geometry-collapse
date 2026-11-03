@@ -48,7 +48,11 @@ class CommittedCaseTests(unittest.TestCase):
         self.assertTrue(cases)
         for path, case in cases:
             with self.subTest(case=str(path.relative_to(ROOT))):
-                self.assertEqual(case_problems(case), [])
+                if case.get("physics", {}).get("problem") == "initial_flow":
+                    from singular_geometry.initial_flow_cases import parse_initial_flow_case
+                    parse_initial_flow_case(case)
+                else:
+                    self.assertEqual(case_problems(case), [])
 
 
 class ValidatorTests(unittest.TestCase):
