@@ -172,6 +172,63 @@ does not read the VTU mesh or establish a native solution. Native execution
 requires clean committed source, installed pyoomph at the exact pin and
 separate resource admission; it writes a manifest before field output.
 
+## Two-fluid paraboloid candidate
+
+`run_paraboloid.py` accepts one external `pyoomph-case-v1` input and a required
+external `--out`. `--check` performs no native imports and creates no output.
+Native execution requires clean committed source, the exact pyoomph pin,
+the locked `topology` extra and separate resource admission.
+This candidate has no restart or post-pinch evolution. Native cavity execution
+requires the verification gate described below; a neck alone is not entrainment.
+
+```sh
+python3.13 -B simulationCases/run_paraboloid.py PARABOLOID_CASE_JSON \
+  --out ../paraboloid-output --check
+```
+
+| Object | Required fields and accepted values |
+| --- | --- |
+| `geometry` | `kind=axisymmetric`, `coordinates=[r,z]`, `frame=laboratory`, `shape` |
+| `geometry.shape` | `kind=paraboloid` or `flat`; `aspect_ratio` positive through 4 for paraboloid, zero for flat; `outer_radius`, `bottom_clearance`, `gas_height` each in [2,4] |
+| `nondimensionalization` | Exactly `length=1`, `density=1`, `surface_tension=1`, `time=sqrt(rho*R^3/sigma)` |
+| `physics` | `problem=paraboloid`, `model=two_fluid_navier_stokes`, `initial_kind=release_from_rest`; `Oh` in [0.001,1], `Bo` in [0,10]; `gas_density_ratio=0.001`, `gas_viscosity_ratio=0.018`, `surface_tension=1`, `gas_roof=ambient_traction`, `walls=impermeable_free_slip` |
+| `numerics` | `mesh_size` in [0.05,0.3], `interface_size` in [0.005,0.1], `min_mesh_size` in [1e-4,0.01], `dt` in [1e-7,0.01], `minimum_dt` in [1e-10,1e-6], `t_end` in [1e-5,2], `max_steps` in [1,20000], `max_wall_s` in [1,1800], `threads=1`, `output_every` in [1,1000], `max_dofs` in [1,200000], `topology_radius` in [0.005,0.05] |
+| `limits` | Exactly `phase_volume_relative=1e-4`, `energy_budget_relative=0.01`, `min_scaled_jacobian=0.02`, `min_neck_elements=8`, `min_curvature_elements=8`, `boundary_margin=0.02` |
+
+Mesh sizes satisfy minimum ≤ interface ≤ bulk; minimum timestep ≤ timestep
+cap ≤ final time. The step budget must permit the final time at the cap.
+The surgery radius must span at least eight minimum-size elements. These
+input constraints do not establish the realised mesh resolution. Runtime
+records use full element lengths and sampled quadratic geometry; gas volume
+and total mechanical energy include flux through the open roof.
+Initial apex height must match within `1e-8`; the analytic cavity-volume
+comparison permits a relative deficit error of `1e-3`. Both flat phase volumes
+must match within `1e-8`. A baseline balance does not replace these checks.
+
+Native paraboloid evolution requires `--verification-gate GATE_JSON`; flat
+operator verification can run before this gate exists. The flat protocol fixes
+the container to radius four and depths four, `Oh=0.1`, `Bo=1`, bulk/interface/
+minimum mesh sizes `0.15/0.04/0.00125`, and five steps of `0.01` to `0.05`.
+`hydrostatic_flat_case` constructs the exact input; shortened or coarsened
+variants cannot supply the gate. This rest check does not establish convergence
+over the full cavity observation interval.
+The gate binds all four native operator checks to the
+exact current solver commit and dependency pin. It rehashes each verifier's
+summary, runner manifest and case file; it grants no compute resources. The
+gate schema is `paraboloid-verification-gate-v1`, containing `source_commit`,
+`pyoomph_commit` and exactly four `checks`: `hydrostatic_flat`, `viscous_decay`,
+`laplace_bubble` and `gas_neck_surgery`. Each check supplies `operator`,
+`summary_file`, `summary_sha256`, `manifest_file` and `manifest_sha256`, with
+absolute artifact paths. A valid gate enables finite-cutoff event acceptance
+only when the current meshes, balances, resolved pre-event neck, interface
+conformity and measured detached gas component also pass.
+An ambiguous neck-plane partition stops as `ambiguous_neck_partition`, retains
+the interface polyline and complete step diagnostics, and remains unresolved.
+Finiteness, mesh quality, DOF and phase/energy-balance checks take precedence;
+a failed numerical guard is never converted to a clean geometric stop.
+A later output failure clears
+the final entrainment flag even if an earlier event passed its local checks.
+
 ## Collapse envelope
 
 [`run_collapse.py`](run_collapse.py) remains disabled; its `solve()` is not
