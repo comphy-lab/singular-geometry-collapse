@@ -2,10 +2,10 @@
 
 <!-- documentation-boundary-v1 -->
 
-Read `README.md` for the draft stationary initial-flow path and its unverified
-native status. It solves no free-surface evolution. `collapse.json` remains
-an envelope example and the collapse solver is disabled. An input `--check`
-does not verify either a physical state or a native solution.
+Read `README.md` for the stationary initial-flow and draft free-surface
+evolution paths. The evolution path has not been run or verified natively.
+`collapse.json` remains an envelope example and the collapse solver is
+disabled. An input `--check` does not verify a physical state or native solution.
 
 - Keep reusable code in `src/singular_geometry/`, the runner and case schema
   in `simulationCases/`, and each future verification or validation study in
@@ -26,6 +26,11 @@ does not verify either a physical state or a native solution.
   source, the exact installed pyoomph pin and separate resource admission. It
   creates an immutable manifest before field output. The collapse runner's
   restart checks do not establish a dynamically equivalent continuation.
+- The evolution runner likewise requires a new or empty external output and
+  has no restart. Its source snapshot supplies an initial scalar potential,
+  not maintained boundary flux. Mesh and graph limits are sampled guards, not
+  proof that the interface remains regular between samples. Do not interpret a
+  software check or an analytic reference as physical validation.
 - The manufactured-reference error limit is an implementation refusal guard,
   not a scientific convergence criterion. Assess mesh, domain, flux, gauge
   and annular-window sensitivity before interpreting a field.
