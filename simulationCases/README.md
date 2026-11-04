@@ -91,8 +91,8 @@ evidence of similarity. There is no stationary restart interface.
 one-phase, axisymmetric inviscid potential flow with zero gravity and surface
 tension and uniform zero gas pressure. The interface is a graph on a
 fixed-radial, Laplace-smoothed ALE mesh; nonlinear Bernoulli and kinematic
-conditions govern the free surface. The native path has not been run or
-verified. `accelerating_plug` and `rest` are intended verification modes,
+conditions govern the free surface. Numerical verification is required before
+interpreting a trajectory. `accelerating_plug` and `rest` are intended verification modes,
 not physical validation. `stationary_snapshot` releases the prepared scalar
 potential; the preparation flux is not maintained. Cavity runs impose zero
 normal velocity on the wall, axis and bottom.

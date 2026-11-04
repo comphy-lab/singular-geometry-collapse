@@ -6,8 +6,8 @@
 
 This component addresses how axisymmetric cavity geometry and incoming flow
 select a matching field. It contains a stationary initial-potential problem on
-a fixed cavity and a draft evolving free-surface path. The evolution path has
-not been run or verified natively. The separate collapse solver remains
+a fixed cavity and a draft evolving free-surface path that requires numerical
+verification before interpretation. The separate collapse solver remains
 disabled.
 
 ## Layout

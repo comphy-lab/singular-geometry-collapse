@@ -3,7 +3,7 @@
 <!-- documentation-boundary-v1 -->
 
 Read `README.md` for the stationary initial-flow and draft free-surface
-evolution paths. The evolution path has not been run or verified natively.
+evolution paths. Require numerical verification before interpreting evolution.
 `collapse.json` remains an envelope example and the collapse solver is
 disabled. An input `--check` does not verify a physical state or native solution.
 

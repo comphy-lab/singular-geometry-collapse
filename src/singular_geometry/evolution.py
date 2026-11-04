@@ -21,6 +21,39 @@ def plug_reference(t: float) -> tuple[float, float, float]:
     return 1 + t, 1 + t + t*t/2, -1.5*t - t*t - t*t*t/3
 
 
+class NormRefusal(ValueError):
+    """An exact-reference norm is undefined or inconsistent with quadrature roundoff."""
+
+
+def relative_error_from_integrals(error: float, reference: float) -> float:
+    """Normalise a squared-error integral, distinguishing roundoff from invalid norms."""
+    if not (math.isfinite(error) and math.isfinite(reference) and reference > 0):
+        raise NormRefusal(f"undefined exact-plug error norm: squared_error={error!r}, reference={reference!r}")
+    if error < -64*math.ulp(reference):
+        raise NormRefusal(f"negative exact-plug squared-error integral exceeds roundoff: squared_error={error!r}, reference={reference!r}")
+    ratio = max(0., error)/reference
+    if not math.isfinite(ratio):
+        raise NormRefusal(f"undefined exact-plug error norm: squared_error={error!r}, reference={reference!r}")
+    return math.sqrt(ratio)
+
+
+def evaluate_plug_norms(evaluate, record, *, step, now):
+    """Write JSON-safe raw values before any refusal, then validate both norms."""
+    raw = {name: {"squared_error": float(evaluate(name+"_error_sq")),
+                  "squared_reference": float(evaluate("reference_"+name+"_sq"))}
+           for name in ("gradient", "potential")}
+    record({"event": "exact_plug_norm_integrals", "step": step, "time": now,
+            "raw": {name: {key: repr(value) for key, value in values.items()}
+                    for name, values in raw.items()}})
+    errors = {}
+    for name, values in raw.items():
+        try:
+            errors[name] = relative_error_from_integrals(values["squared_error"], values["squared_reference"])
+        except NormRefusal as error:
+            raise NormRefusal(f"{name}: {error}") from error
+    return raw, errors
+
+
 def read_verified_vtu(source: Path, expected_sha256: str, output: Path):
     """Parse exactly verified bytes through the path-only reader in pinned meshio."""
     import meshio
@@ -48,7 +81,7 @@ def solve_evolution(case: dict, output: Path, record) -> dict:
     from pyoomph.equations.ALE import LaplaceSmoothedMesh
     from pyoomph.equations.potential_flow import (PotentialFlow, PotentialFlowFreeInterface,
                                                 PotentialFlowNormalVelocity)
-    from pyoomph.expressions import axisymmetric, var, grad, dot, CustomMathExpression
+    from pyoomph.expressions import axisymmetric, var, grad, dot, CustomMathExpression, subexpression
     from .evolution_geometry import QuadraticGeometry, quadratic_signature
 
     numerics = case["numerics"]
@@ -128,9 +161,9 @@ def solve_evolution(case: dict, output: Path, record) -> dict:
                 t = var("time")
                 speed, _, offset = plug_reference(t)
                 exact = speed*var("coordinate_y")+offset
-                integrals.update(potential_error_sq=(phi-exact)**2,
+                integrals.update(potential_error_sq=subexpression(phi-exact)**2,
                                  reference_potential_sq=exact**2,
-                                 gradient_error_sq=velocity[0]**2+(velocity[1]-(1+t))**2,
+                                 gradient_error_sq=velocity[0]**2+subexpression(velocity[1]-(1+t))**2,
                                  reference_gradient_sq=(1+t)**2)
             equations += IntegralObservables(**integrals)
             equations += LocalExpressions(velocity_r=velocity[0], velocity_z=velocity[1])
@@ -189,14 +222,8 @@ def solve_evolution(case: dict, output: Path, record) -> dict:
                 values["height_error"] = abs(values["apex_z"]-height)
                 values["volume_error"] = abs(values["volume"]/(math.pi*radius**2*height)-1)
                 values["energy_error"] = abs(values["kinetic_energy"]/(math.pi*radius**2*height*speed**2/2)-1)
-                errors = {}
-                for name in ("gradient", "potential"):
-                    error = float(mesh.evaluate_observable(name+"_error_sq"))
-                    reference = float(mesh.evaluate_observable("reference_"+name+"_sq"))
-                    if not (math.isfinite(error) and math.isfinite(reference)
-                            and error >= 0 and reference > 0):
-                        raise ValueError("undefined exact-plug error norm")
-                    errors[name] = math.sqrt(error/reference)
+                raw_norms, errors = evaluate_plug_norms(mesh.evaluate_observable, record, step=step, now=now)
+                values["raw_error_integrals"] = raw_norms
                 values["reference_relative_errors"] = errors
             if not all(math.isfinite(v) for v in values.values() if isinstance(v, (int, float))):
                 raise ValueError("nonfinite evolution diagnostic")
@@ -247,7 +274,9 @@ def solve_evolution(case: dict, output: Path, record) -> dict:
                 record({"event": "step_failure", "step": step, "time": accepted_time,
                         "error_type": type(error).__name__, "error": str(error),
                         "restoration": "last accepted current fields only;not restart history"})
-                status, reason = "safety_failure", "solver_or_mesh_failure"
+                status, reason = (("verification_failed", "exact_plug_norm_refusal")
+                                  if isinstance(error, NormRefusal) else
+                                  ("safety_failure", "solver_or_mesh_failure"))
                 break
             latest["dt"] = dt
             latest["volume_drift_relative"] = abs(latest["volume"]/baseline["volume"]-1)
