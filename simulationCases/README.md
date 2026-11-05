@@ -222,6 +222,11 @@ gate schema is `paraboloid-verification-gate-v1`, containing `source_commit`,
 absolute artifact paths. A valid gate enables finite-cutoff event acceptance
 only when the current meshes, balances, resolved pre-event neck, interface
 conformity and measured detached gas component also pass.
+The surgery fixture retains suggested sizes for the topology remesh, as
+evolution does. Its additional ordinary remesh uses bulk-cap point sizes;
+evolution retains inherited point sizes on ordinary remeshes. The gate does
+not establish the accuracy of those ordinary evolution remeshes or convergence
+of an unsteady trajectory.
 An ambiguous neck-plane partition stops as `ambiguous_neck_partition`, retains
 the interface polyline and complete step diagnostics, and remains unresolved.
 Finiteness, mesh quality, DOF and phase/energy-balance checks take precedence;

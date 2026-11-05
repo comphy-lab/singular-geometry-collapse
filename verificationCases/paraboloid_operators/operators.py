@@ -126,6 +126,42 @@ def _surgery_mesh_sizing(template, interfaces, axes, bulk_size, neck_radius):
     template.set_mesh_size_background_field(combined)
 
 
+def _reconnected_interfaces(template, boundaries, bulk_size):
+    """Keep plan sizes; the extra fixture-only quality remesh uses the bulk cap."""
+    size = None if boundaries.has_plan else bulk_size
+    curves = [template.spline_from_chain(chain, "interface", size=size)
+              for chain in boundaries.interface_chains]
+    template._interface_size_request = {"has_plan": bool(boundaries.has_plan),
+                                        "size_argument": size, "bulk_cap": bulk_size}
+    template._interface_sizing_points = {point for curve in curves for point in curve.points}
+    return curves
+
+
+def _sizing_record(template, tag, bulk_size):
+    """Record actual cached input point sizes, before mesh size fields apply."""
+    request = getattr(template, "_interface_size_request", None)
+    policy = ("initial_profile_points" if request is None else
+              "surgery_plan_suggested" if request["has_plan"] and request["size_argument"] is None
+              else "ordinary_bulk_cap" if not request["has_plan"] and request["size_argument"] == bulk_size
+              else "unexpected_request")
+    points = getattr(template, "_interface_sizing_points", set())
+    expected = bulk_size*template.mesh_size_factor
+    exceptions = sum(template._point_size_hash[p] != expected for p in points)
+    return {"point_size_policy": policy, "bulk_cap": bulk_size,
+            "snapshot_tag": tag, "actual_request": request,
+            "interface_control_points": len(points),
+            "ordinary_point_size_exceptions": exceptions if policy == "ordinary_bulk_cap" else None,
+            "ordinary_point_sizes_match_bulk": (policy == "ordinary_bulk_cap"
+                and bool(points) and exceptions == 0),
+            "mesh_size_factor": template.mesh_size_factor,
+            "maximum_mesh_size": template.gmsh_options["Mesh.MeshSizeMax"],
+            "coordinate_space": "gmsh_input_control_points",
+            "point_sizes_before_curvature_and_background_fields": [
+                {"coordinates": [float(x) for x in point.x],
+                 "mesh_size": None if size is None else float(size)}
+                for point, size in template._point_size_hash.items()]}
+
+
 def _phase(problem, name, *, triangles=True, record=None, source_mesh=None, stage=None):
     import numpy as np
 
@@ -436,7 +472,7 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
                 liquid_axes = self.lines_from_axis_segments([((0, g["bottom"]), (0, -4))], "liquid_axis")
             else:
                 rb = self.get_reconnected_boundaries("gas/interface", "gas/gas_axis", "liquid/liquid_axis")
-                interfaces = [self.spline_from_chain(chain, "interface") for chain in rb.interface_chains]
+                interfaces = _reconnected_interfaces(self, rb, n["mesh_size"])
                 gas_axes = self.lines_from_axis_segments(rb.axis_segments, "gas_axis")
                 liquid_axes = self.lines_from_axis_segments(rb.opposite_axis_segments, "liquid_axis")
                 if rb.has_plan:
@@ -484,6 +520,7 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
     def snapshot(problem, tag):
         source = _mesh_source(template)
         values = {"event": "geometry_state", "tag": tag,
+                  "sizing": _sizing_record(template, tag, n["mesh_size"]),
                   **{phase: _phase(problem, phase, record=record, source_mesh=source, stage=tag)
                      for phase in ("liquid", "gas")},
                   "conformity": _conformity(problem),
@@ -541,6 +578,7 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
             for tag, row in (("baseline", baseline), ("after_surgery", after), ("after_quality", quality))}
         quality_free = [f for f in quality["gas_fragments"] if f["end_types"] == ["axis", "axis"]]
         passed = (plan["events"] == ["pinch"] and len(after["gas_fragments"]) == 2
+                  and quality["sizing"]["ordinary_point_sizes_match_bulk"]
                   and len(free) == len(anchored) == len(quality_free) == 1 and free[0]["volume"] > 0
                   and geometric_error <= case["limits"]["geometric_volume_relative"]
                   and all(value <= case["limits"]["mesh_volume_relative"]
@@ -556,6 +594,10 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
                 "gas_reconstruction_relative_errors": gas_reconstruction_errors,
                 "measured_detached_gas_volume": free[0]["volume"] if len(free) == 1 else None,
                 "ordinary_quality_remeshes": 1, "dynamic_steps_after_surgery": 0,
+                "ordinary_remesh_point_size_policy": quality["sizing"]["point_size_policy"],
+                "surgery_point_size_policy": after["sizing"]["point_size_policy"],
+                "ordinary_remesh_scope": "extra fixture-only bulk-point check; does not verify "
+                    "evolution's inherited-size ordinary remeshing or its unsteady accuracy",
                 "field_transfer_claim": "finite synthetic C2 velocity and C1 pressure values; no time-history claim"}
 
 

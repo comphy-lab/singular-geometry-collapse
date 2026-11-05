@@ -145,6 +145,64 @@ class QualityTests(unittest.TestCase):
 
 
 class SizingTests(unittest.TestCase):
+    def test_ordinary_remesh_drops_inherited_point_sizes_without_rewriting_geometry(self):
+        chains = [SimpleNamespace(points=[(0, -4), (.01, -3.99), (0, -2.4)],
+                                  suggested_sizes=[.000117, .00175, .000117]),
+                  SimpleNamespace(points=[(0, -2), (.3, -1), (1, 0)],
+                                  suggested_sizes=[.000117, .027, .04])]
+        original = deepcopy(chains)
+
+        class Template:
+            def __init__(self):
+                self._point_size_hash = {}
+
+            def spline_from_chain(self, chain, name, *, size=None):
+                sizes = chain.suggested_sizes if size is None else [size]*len(chain.points)
+                points = [object() for _ in chain.points]
+                self._point_size_hash.update(zip(points, sizes))
+                return SimpleNamespace(points=points, coordinates=chain.points, name=name,
+                                       point_sizes=sizes)
+
+        for has_plan, bulk_size in ((False, .04), (True, .04), (False, .15), (True, .15)):
+            with self.subTest(has_plan=has_plan, bulk_size=bulk_size):
+                boundaries = SimpleNamespace(has_plan=has_plan, interface_chains=chains)
+                template = Template()
+                curves = operators._reconnected_interfaces(template, boundaries, bulk_size)
+                self.assertEqual(len(curves), 2)
+                for curve, chain in zip(curves, chains):
+                    self.assertIs(curve.coordinates, chain.points)
+                    self.assertEqual(curve.name, "interface")
+                    self.assertEqual(curve.point_sizes, chain.suggested_sizes
+                                     if has_plan else [bulk_size]*len(chain.points))
+                self.assertEqual(template._interface_size_request["has_plan"], has_plan)
+                self.assertEqual(template._interface_size_request["size_argument"],
+                                 None if has_plan else bulk_size)
+                self.assertEqual(chains, original)
+
+    def test_sizing_evidence_records_actual_cached_sizes_without_assuming_bulk(self):
+        class Point:
+            def __init__(self, coordinates):
+                self.x = coordinates
+
+        template = SimpleNamespace(mesh_size_factor=.5,
+            gmsh_options={"Mesh.MeshSizeMax": .04},
+            _point_size_hash={Point((0, -4, 0)): .002, Point((1, 0, 0)): .02})
+        template._interface_size_request = {"has_plan": False, "size_argument": .04, "bulk_cap": .04}
+        template._interface_sizing_points = set(template._point_size_hash)
+        evidence = operators._sizing_record(template, "after_surgery_transfer", .04)
+        self.assertEqual(evidence["point_size_policy"], "ordinary_bulk_cap")
+        self.assertEqual(evidence["mesh_size_factor"], .5)
+        self.assertEqual(evidence["maximum_mesh_size"], .04)
+        points = evidence["point_sizes_before_curvature_and_background_fields"]
+        self.assertEqual([p["mesh_size"] for p in points], [.002, .02])
+        self.assertEqual(points[0]["coordinates"], [0, -4, 0])
+        self.assertFalse(evidence["ordinary_point_sizes_match_bulk"])
+        self.assertEqual(evidence["ordinary_point_size_exceptions"], 1)
+        template._point_size_hash = dict.fromkeys(template._interface_sizing_points, .02)
+        self.assertTrue(operators._sizing_record(template, "after_ordinary_quality_remesh", .04)
+                        ["ordinary_point_sizes_match_bulk"])
+        json.dumps(evidence, allow_nan=False)
+
     def test_sizing_restricts_current_interfaces_and_axes_without_changing_bulk_cap(self):
         class Template:
             gmsh_options = {}

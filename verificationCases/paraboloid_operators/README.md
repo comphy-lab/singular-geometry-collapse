@@ -37,8 +37,16 @@ accepted by the runner.
   independently reconstructed detached volume, geometric volume change within
   `1e-6`, and phase-mesh volume discrepancies within `1e-3`. It has no dynamic
   post-pinch trajectory or time-history verification claim.
+  Surgery remeshes retain the plan's suggested interface point sizes. The extra
+  ordinary remesh sets these point sizes to the bulk cap; curvature and
+  interface/axis Restrict fields remain independent size sources, of which
+  Gmsh applies the smallest. The summary records the request and actual input
+  point sizes and requires the ordinary interface point sizes to match the cap.
+  This additional fixture check does not verify evolution's inherited-size
+  ordinary-remesh policy or establish unsteady accuracy.
 
 The surgery geometry adapts the GPL-3.0-or-later pinned pyoomph reservoir test
-at `tests/test_axisymm_reservoir_closure.py`; the remesh protocol follows
-`tests/axisymm_reconnection_worker.py`. These source examples establish API
+at `tests/test_axisymm_reservoir_closure.py`; remeshing uses the API illustrated
+by `tests/axisymm_reconnection_worker.py`, with the ordinary-remesh point-size
+policy specified above. These source examples establish API
 usage, not passing results for these fixtures.
