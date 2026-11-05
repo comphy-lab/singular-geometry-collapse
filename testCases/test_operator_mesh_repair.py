@@ -4,11 +4,13 @@ from copy import deepcopy
 import hashlib
 import importlib.util
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 STUDY = Path(__file__).resolve().parents[1]/"verificationCases/paraboloid_operators"
 spec = importlib.util.spec_from_file_location("operator_mesh_repair", STUDY/"operators.py")
@@ -25,6 +27,48 @@ CELL = [0, 1, 2, 3, 4, 5]
 
 
 class QualityTests(unittest.TestCase):
+    def test_bubble_background_field_has_local_grading_and_retains_bulk_cap(self):
+        class Template:
+            def __init__(self):
+                self.gmsh_options = {}
+
+            def add_mesh_size_field(self, kind, **options):
+                self.kind, self.expression = kind, options["F"]
+                return 17
+
+            def set_mesh_size_background_field(self, field):
+                self.background = field
+
+        template = Template()
+        operators._bubble_mesh_sizing(template, .04, 1)
+        self.assertEqual(template.kind, "MathEval")
+        self.assertEqual(template.background, 17)
+        self.assertEqual(template.gmsh_options["Mesh.MeshSizeFromPoints"], 0)
+        self.assertEqual(template.gmsh_options["Mesh.MeshSizeExtendFromBoundary"], 0)
+        # Evaluate only the expression emitted by this helper, with no builtins.
+        names = {"__builtins__": {}, "Min": min, "Abs": abs, "Sqrt": math.sqrt}
+        for radius, expected in ((1, .02), (.96, .03), (1.04, .03), (.92, .04), (1.08, .04), (3, .04)):
+            for x, y in ((radius, 0), (0, -radius)):
+                size = eval(template.expression, names, {"x": x, "y": y})
+                self.assertAlmostEqual(size, expected)
+                self.assertGreaterEqual(size, template.gmsh_options["Mesh.MeshSizeMin"])
+                self.assertLessEqual(size, template.gmsh_options["Mesh.MeshSizeMax"])
+
+    def test_bubble_geometry_receipt_uses_elements_and_retains_input_mesh_hash(self):
+        points = [(0, -1), (.6, -.8), (1, 0), (.6, .8), (0, 1)]
+        cache = SimpleNamespace(elem_indices=[[0, 1, 2], [2, 3, 4]],
+                                get_coordinates=lambda: SimpleNamespace(T=points))
+        problem = SimpleNamespace(ndof=lambda: 123)
+        with tempfile.TemporaryDirectory() as temp:
+            mesh = Path(temp)/"mesh.msh"; mesh.write_bytes(b"mesh evidence")
+            with patch.object(operators, "_cache", return_value=cache):
+                record = operators._bubble_discretisation(problem, SimpleNamespace(_meshfile=mesh), .04)
+        self.assertEqual(record["interface_elements"], 2)
+        self.assertAlmostEqual(record["minimum_interface_chord_length"], math.sqrt(2))
+        self.assertAlmostEqual(record["maximum_interface_chord_length"], math.sqrt(2))
+        self.assertEqual(record["source_mesh"]["sha256"], hashlib.sha256(b"mesh evidence").hexdigest())
+        self.assertEqual(record["degrees_of_freedom"], 123)
+
     def test_affine_and_curved_positive_maps_have_known_determinants(self):
         self.assertEqual(operators._quadratic_determinants(RIGHT_TRIANGLE), [1.0]*7)
         # Map X=x, Y=y+x^2/4 has det(J)=1, while its lower edge is curved.

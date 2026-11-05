@@ -66,6 +66,19 @@ class ReferenceTests(unittest.TestCase):
 
 
 class OperatorCasesTests(unittest.TestCase):
+    def test_bounded_bubble_protocol_rejects_unbudgeted_bulk_refinement(self):
+        original = operator_case("laplace_bubble")
+        validate_operator_case(original)
+        for size in (.039, .035, .02, .01):
+            refined = deepcopy(original)
+            refined["numerics"]["mesh_size"] = size
+            with self.assertRaisesRegex(ValueError, "bounded 250000-DOF protocol"):
+                validate_operator_case(refined)
+        for operator in ("viscous_decay", "gas_neck_surgery"):
+            refined = operator_case(operator)
+            refined["numerics"]["mesh_size"] = .01
+            validate_operator_case(refined)
+
     def test_single_fixed_protocols_validate(self):
         for operator in ("viscous_decay", "laplace_bubble", "gas_neck_surgery"):
             validate_operator_case(operator_case(operator))

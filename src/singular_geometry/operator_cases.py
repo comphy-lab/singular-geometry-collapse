@@ -29,7 +29,7 @@ def operator_case(operator: str, case_id: str | None = None) -> dict:
         case["geometry"].update(bubble_radius=1.0, outer_radius=3.0, half_height=3.0)
         case["physics"].update(rho_l=1.0, rho_g=0.001, mu_l=0.1, mu_g=0.0018,
                                surface_tension=1.0)
-        case["numerics"].update(dt=0.001, steps=5)
+        case["numerics"].update(dt=0.001, steps=5, max_dofs=250000)
         case["limits"].update(pressure_jump_relative=1e-3, maximum_speed=1e-6,
                               gas_volume_drift_relative=1e-6)
     else:
@@ -69,6 +69,8 @@ def validate_operator_case(case: dict) -> None:
         if isinstance(value, bool) or not _number(value):
             raise ValueError(f"numerics.{key} must be finite and numeric")
         if key == "mesh_size":
+            if operator == "laplace_bubble" and value != 0.04:
+                raise ValueError("laplace_bubble mesh_size must be 0.04 for its bounded 250000-DOF protocol")
             if not 0.01 <= value <= 0.04:
                 raise ValueError("mesh_size must lie in [0.01,0.04]")
         elif value != reference["numerics"][key]:

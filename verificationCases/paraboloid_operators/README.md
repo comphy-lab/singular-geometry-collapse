@@ -14,9 +14,10 @@ Computed outputs remain outside the component.
 
 `singular_geometry.operator_cases.operator_case` defines one of three finite
 inputs: `viscous_decay`, `laplace_bubble` or `gas_neck_surgery`. It does not
-dispatch cases. Geometry, physics and error limits are fixed for each protocol;
-mesh size can be refined from 0.04 down to 0.01. No list or implicit sweep is
-accepted by the runner.
+dispatch cases. Geometry, physics and error limits are fixed for each protocol.
+Shear and surgery accept mesh sizes from 0.04 down to 0.01. The bounded Laplace
+protocol fixes the bulk mesh size at 0.04; a finer bulk mesh requires a separate
+protocol with an appropriate work budget. No list or implicit sweep is accepted.
 
 - The planar shear fixture uses a periodic unit-width two-layer domain with
   no-slip walls. `reference.py` independently brackets the first diffusion
@@ -28,7 +29,12 @@ accepted by the runner.
   zero gravity and a single liquid pressure datum. The reference pressure
   jump is two. Over five steps of `0.001`, relative pressure-jump error must
   not exceed `1e-3`, sampled maximum nodal speed `1e-6`, or gas-volume drift
-  `1e-6`. Initial geometric approximation error is retained.
+  `1e-6`. A background size field targets half the bulk mesh size on the
+  circular interface and returns to the bulk target over two bulk mesh sizes.
+  The run records its initial number of degrees of freedom, actual interface
+  element chord lengths and input mesh hash before checking the phase fields.
+  It refuses runs above 250000 degrees of freedom.
+  Initial geometric approximation error is retained.
 - The gas-neck fixture is a geometry and field-transfer check. A prescribed
   reservoir neck is rebuilt as one axis-to-axis gas fragment and one anchored
   reservoir, followed by one ordinary remesh. Fields are measured directly

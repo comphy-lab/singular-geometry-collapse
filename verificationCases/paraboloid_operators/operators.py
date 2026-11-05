@@ -126,6 +126,34 @@ def _surgery_mesh_sizing(template, interfaces, axes, bulk_size, neck_radius):
     template.set_mesh_size_background_field(combined)
 
 
+def _bubble_mesh_sizing(template, bulk_size, radius):
+    """Resolve the polynomial curved trace locally, with the same bulk cap."""
+    template.gmsh_options.update({"Mesh.MeshSizeFromPoints": 0,
+        "Mesh.MeshSizeExtendFromBoundary": 0, "Mesh.MeshSizeMin": bulk_size/2,
+        "Mesh.MeshSizeMax": bulk_size})
+    field = template.add_mesh_size_field("MathEval", F=(
+        f"Min({bulk_size},{bulk_size/2}+0.25*Abs(Sqrt(x*x+y*y)-{radius}))"))
+    template.set_mesh_size_background_field(field)
+
+
+def _bubble_discretisation(problem, template, bulk_size):
+    """Report actual P2 element chords, rather than whole connected polylines."""
+    data = _cache(problem, "gas/interface")
+    points = data.get_coordinates().T
+    chords = []
+    for cell in data.elem_indices:
+        if len(cell) != 3:
+            raise ValueError("bubble interface requires quadratic line elements")
+        chords.append(math.dist(points[int(cell[0])], points[int(cell[-1])]))
+    if not chords or any(not math.isfinite(length) or length <= 0 for length in chords):
+        raise ValueError("bubble interface has an empty or degenerate discretisation")
+    return {"event": "initial_discretisation", "degrees_of_freedom": problem.ndof(),
+            "bulk_mesh_size": bulk_size, "interface_mesh_size_target": bulk_size/2,
+            "interface_elements": len(chords), "minimum_interface_chord_length": min(chords),
+            "maximum_interface_chord_length": max(chords), "source_mesh": _mesh_source(template),
+            "geometry": "quadratic ALE interpolation of initially circular nodes"}
+
+
 def _reconnected_interfaces(template, boundaries, bulk_size):
     """Keep plan sizes; the extra fixture-only quality remesh uses the bulk cap."""
     size = None if boundaries.has_plan else bulk_size
@@ -364,6 +392,9 @@ def solve_bubble(case: dict, output: Path, record) -> dict:
             self.mesh_mode = "tris"
             self.default_resolution = n["mesh_size"]
             self.gmsh_options["General.NumThreads"] = 1
+            # ALE coordinates use polynomial geometry between the circle's nodes.
+            # Resolve that curved trace locally without refining the whole bulk.
+            _bubble_mesh_sizing(self, n["mesh_size"], radius)
             south, east, north = self.point(0, -radius), self.point(radius, 0), self.point(0, radius)
             center = self.point(0, 0)
             self.circle_arc(south, east, center=center, name="interface")
@@ -376,11 +407,13 @@ def solve_bubble(case: dict, output: Path, record) -> dict:
             self.plane_surface("interface", "gas_axis", name="gas")
             self.plane_surface("interface", "liquid_axis", "bottom", "side", "top", name="liquid")
 
+    template = BubbleMesh()
+
     class BubbleProblem(Problem):
         def define_problem(self):
             self.set_coordinate_system("axisymmetric")
             self.set_scaling(spatial=1, temporal=1, velocity=1, pressure=1, mass_density=1)
-            self.add_mesh(BubbleMesh())
+            self.add_mesh(template)
             for phase, rho, mu in (("liquid", p["rho_l"], p["mu_l"]),
                                     ("gas", p["rho_g"], p["mu_g"])):
                 ns = NavierStokesEquations(mass_density=rho, dynamic_viscosity=mu, mode="TH")
@@ -403,7 +436,11 @@ def solve_bubble(case: dict, output: Path, record) -> dict:
         problem.initialise()
         problem.initialise_dt(n["dt"])
         problem.set_initial_condition()
-        baseline = {phase: _phase(problem, phase) for phase in ("liquid", "gas")}
+        discretisation = _bubble_discretisation(problem, template, n["mesh_size"])
+        record(discretisation)
+        baseline = {phase: _phase(problem, phase, record=record,
+                    source_mesh=discretisation["source_mesh"], stage="initial_before_first_step")
+                    for phase in ("liquid", "gas")}
         _budget(problem, case, started)
         problem.output()
         for step in range(1, n["steps"]+1):
