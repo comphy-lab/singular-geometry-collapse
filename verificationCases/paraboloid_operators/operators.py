@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import hashlib
 from pathlib import Path
 import time
 
@@ -20,9 +21,113 @@ def _cache(problem, name):
     return problem.get_cached_mesh_data(name, nondimensional=True, tesselate_tri=False)
 
 
-def _phase(problem, name, *, triangles=True):
+def _quadratic_determinants(points):
+    """Sample a triangle6 mapping without importing a native dependency."""
+    result = []
+    for x, y in ((0, 0), (1, 0), (0, 1), (.5, 0), (.5, .5), (0, .5), (1/3, 1/3)):
+        bary, dbary = (1-x-y, x, y), ((-1, -1), (1, 0), (0, 1))
+        derivatives = [tuple((4*bary[i]-1)*v for v in dbary[i]) for i in range(3)]
+        derivatives += [tuple(4*(bary[a]*dbary[b][j]+bary[b]*dbary[a][j]) for j in range(2))
+                        for a, b in ((0, 1), (1, 2), (2, 0))]
+        jacobian = [[sum(points[k][i]*derivatives[k][j] for k in range(6))
+                     for j in range(2)] for i in range(2)]
+        result.append(jacobian[0][0]*jacobian[1][1]-jacobian[0][1]*jacobian[1][0])
+    return result
+
+
+def _triangle_quality(coordinates, cells, phase, *, record=None, source_mesh=None, stage=None):
+    """Keep the existing sign criterion and retain the worst element on refusal."""
+    corner_areas = []
+    for cell in cells:
+        if len(cell) != 6:
+            raise ValueError("require quadratic-triangle verification meshes")
+        a, b, c = [[float(v) for v in coordinates[int(node)]] for node in cell[:3]]
+        corner_areas.append((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))
+    positive = sum(area > 0 for area in corner_areas)
+    negative = sum(area < 0 for area in corner_areas)
+    reference_sign = 1 if positive > negative else -1 if negative > positive else 0
+    minimum_quality = math.inf
+    worst = None
+    invalid = 0
+    for index, cell in enumerate(cells):
+        if len(cell) != 6:
+            raise ValueError("require quadratic-triangle verification meshes")
+        points = [[float(v) for v in coordinates[int(node)]] for node in cell]
+        if any(len(point) != 2 or not all(math.isfinite(v) for v in point) for point in points):
+            raise ValueError(f"nonfinite verification mesh in {phase}")
+        determinants = _quadratic_determinants(points)
+        oriented = min(reference_sign*d for d in determinants)
+        if worst is None or oriented < worst[0]:
+            worst = (oriented, index, [int(node) for node in cell], points, determinants)
+        if oriented <= 0:
+            invalid += 1
+        denominator = sum((points[a][j]-points[b][j])**2
+                          for a, b in ((0, 1), (1, 2), (2, 0)) for j in range(2))
+        if denominator > 0:
+            minimum_quality = min(minimum_quality,
+                                  2*math.sqrt(3)*min(abs(d) for d in determinants)/denominator)
+    if worst is None:
+        raise ValueError(f"empty verification mesh in {phase}")
+    evidence = {"event": "mesh_validity", "stage": stage, "phase": phase,
+                "source_mesh": source_mesh, "elements": len(cells), "reference_sign": reference_sign,
+                "source_mesh_role": "gmsh_input_provenance_only",
+                "coordinate_state": "after_macro_element_mapping",
+                "index_space": "pyoomph_mesh_cache",
+                "orientation_method": "majority_signed_corner_area",
+                "orientation_votes": {"positive": positive, "negative": negative,
+                                      "degenerate": len(corner_areas)-positive-negative},
+                "orientation_ambiguous": reference_sign == 0,
+                "invalid_elements": invalid if reference_sign else None,
+                "minimum_sampled_scaled_jacobian": minimum_quality
+                    if math.isfinite(minimum_quality) else None}
+    if invalid and reference_sign:
+        evidence["offending_element"] = {"index": worst[1], "node_indices": worst[2],
+            "coordinates": worst[3], "sampled_determinants": worst[4],
+            "minimum_oriented_determinant": worst[0]}
+    if record is not None:
+        record(evidence)
+    if not reference_sign:
+        raise ValueError(f"ambiguous verification mesh orientation in {phase}")
+    if invalid:
+        raise ValueError(f"folded verification mesh in {phase}: cache_element={worst[1]}, "
+                         f"mapped_determinants={worst[4]!r}, gmsh_input={source_mesh!r}")
+    return minimum_quality
+
+
+def _mesh_source(template):
+    """Identify the Gmsh input, not the subsequent mapped cache coordinates."""
+    path = Path(template._meshfile).resolve()
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"path": str(path), "sha256": digest}
+
+
+def _initial_mesh_validity(problem, template, record):
+    source = _mesh_source(template)
+    for phase in ("liquid", "gas"):
+        data = _cache(problem, phase)
+        if any(int(kind) != 9 for kind in data.elem_types):
+            raise ValueError("require quadratic-triangle verification meshes")
+        _triangle_quality(data.get_coordinates().T, data.elem_indices, phase,
+                          record=record, source_mesh=source, stage="initial_before_projection")
+
+
+def _surgery_mesh_sizing(template, interfaces, axes, bulk_size, neck_radius):
+    """Refine curved interfaces and nearby axis spans, keeping the bulk cap."""
+    template.gmsh_options["Mesh.MeshSizeMin"] = min(bulk_size, neck_radius)/256
+    template.gmsh_options["Mesh.MeshSizeMax"] = bulk_size
+    template.gmsh_options["Mesh.MeshSizeFromCurvature"] = 96
+    at_interface = template.add_mesh_size_field("MathEval", F=f"Min({bulk_size},x/8)")
+    interface = template.add_mesh_size_field("Restrict", InField=at_interface, CurvesList=interfaces)
+    distance = template.add_mesh_size_field("Distance", CurvesList=interfaces, Sampling=400)
+    at_axis = template.add_mesh_size_field("MathEval", F=f"F{distance}/6")
+    axis = template.add_mesh_size_field("Restrict", InField=at_axis, CurvesList=axes)
+    combined = template.add_mesh_size_field("Min", FieldsList=[interface, axis])
+    template.set_mesh_size_background_field(combined)
+
+
+def _phase(problem, name, *, triangles=True, record=None, source_mesh=None, stage=None):
     import numpy as np
-    from singular_geometry.evolution_geometry import basis_derivative
 
     data = _cache(problem, name)
     coords = np.asarray(data.get_coordinates().T)
@@ -35,14 +140,8 @@ def _phase(problem, name, *, triangles=True):
     if triangles:
         if cells.shape[1] != 6 or np.any(data.elem_types != 9):
             raise ValueError("require quadratic-triangle verification meshes")
-        points = coords[cells]
-        dets = np.array([np.linalg.det(np.einsum("eic,ij->ecj", points, basis_derivative(x, y)))
-                        for x, y in ((0, 0), (1, 0), (0, 1), (.5, 0), (.5, .5), (0, .5), (1/3, 1/3))])
-        sign = np.sign(dets[0, 0])
-        if sign == 0 or np.any(sign*dets <= 0):
-            raise ValueError("folded verification mesh")
-        edges = points[:, [1, 2, 0]]-points[:, [0, 1, 2]]
-        quality = float(np.min(2*math.sqrt(3)*abs(dets)/np.sum(edges*edges, axis=(1, 2))))
+        quality = _triangle_quality(coords, cells, name, record=record,
+                                    source_mesh=source_mesh, stage=stage)
     speed = np.sqrt(values["velocity_x"]**2+values["velocity_y"]**2)
     mesh = problem.get_mesh(name)
     return {"volume": float(mesh.evaluate_observable("volume")),
@@ -332,15 +431,14 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
             self.default_resolution = n["mesh_size"]
             self.gmsh_options["General.NumThreads"] = 1
             if self.is_first_time():
-                self.spline([self.point(r, z) for r, z in profile], name="interface")
-                self.lines_from_axis_segments([((0, -4), (0, g["roof"]))], "gas_axis")
-                self.lines_from_axis_segments([((0, g["bottom"]), (0, -4))], "liquid_axis")
+                interfaces = [self.spline([self.point(r, z) for r, z in profile], name="interface")]
+                gas_axes = self.lines_from_axis_segments([((0, -4), (0, g["roof"]))], "gas_axis")
+                liquid_axes = self.lines_from_axis_segments([((0, g["bottom"]), (0, -4))], "liquid_axis")
             else:
                 rb = self.get_reconnected_boundaries("gas/interface", "gas/gas_axis", "liquid/liquid_axis")
-                for chain in rb.interface_chains:
-                    self.spline_from_chain(chain, "interface")
-                self.lines_from_axis_segments(rb.axis_segments, "gas_axis")
-                self.lines_from_axis_segments(rb.opposite_axis_segments, "liquid_axis")
+                interfaces = [self.spline_from_chain(chain, "interface") for chain in rb.interface_chains]
+                gas_axes = self.lines_from_axis_segments(rb.axis_segments, "gas_axis")
+                liquid_axes = self.lines_from_axis_segments(rb.opposite_axis_segments, "liquid_axis")
                 if rb.has_plan:
                     self.last_plan = {"events": [event.kind for event in rb.events],
                         "chain_end_types": [list(c.end_types) for c in rb.interface_chains],
@@ -355,6 +453,8 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
                               "bottom", self.point(0, g["bottom"]))
             self.plane_surface("interface", "gas_axis", "gas_side", "roof", name="gas")
             self.plane_surface("interface", "liquid_axis", "liquid_side", "bottom", name="liquid")
+            _surgery_mesh_sizing(self, interfaces, gas_axes+liquid_axes,
+                                 n["mesh_size"], g["prescribed_neck"])
 
     template = ReservoirMesh()
 
@@ -382,8 +482,10 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
                 self.add_equations(eq @ phase)
 
     def snapshot(problem, tag):
+        source = _mesh_source(template)
         values = {"event": "geometry_state", "tag": tag,
-                  **{phase: _phase(problem, phase) for phase in ("liquid", "gas")},
+                  **{phase: _phase(problem, phase, record=record, source_mesh=source, stage=tag)
+                     for phase in ("liquid", "gas")},
                   "conformity": _conformity(problem),
                   "axis_spans": _axis_coverage(problem, g["bottom"], g["roof"])}
         _, points, chains = _interface(problem, "gas/interface")
@@ -403,6 +505,8 @@ def solve_surgery(case: dict, output: Path, record) -> dict:
     with SurgeryProblem() as problem:
         _configure(problem, output)
         problem.initialise()
+        _budget(problem, case, started)
+        _initial_mesh_validity(problem, template, record)
         # Keep the projected solve and mesh transfer separate. Re-solving after
         # surgery would reproject the reference and conceal interpolation defects.
         problem.do_call_remeshing_when_necessary = False
