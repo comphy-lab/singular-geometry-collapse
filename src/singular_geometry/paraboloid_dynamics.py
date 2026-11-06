@@ -216,9 +216,12 @@ def solve_paraboloid(case: dict, output: Path, record, *, verification_context=N
             self.gmsh_options["Mesh.MeshSizeMax"] = numerics["mesh_size"]
             self.gmsh_options["Mesh.MeshSizeFromCurvature"] = 96
             if self.is_first_time():
-                # Explicit samples retain both C2 joins. Both domains share this spline.
-                rs = sorted(set([i / 128 for i in range(129)]
-                                + [1 + (radius - 1) * i / 32 for i in range(33)]))
+                # Retain both joins with comparable spacing for the uniform spline parameter.
+                rs = [i / 128 for i in range(129)]
+                n_outer = math.ceil(128 * (radius - 1))
+                rs.extend(1 + (radius - 1) * (i / n_outer)
+                          for i in range(1, n_outer + 1))
+                rs[-1] = radius
                 pts = []
                 for r in rs:
                     height, slope, second = (0, 0, 0) if flat else cavity.profile(r)
@@ -360,6 +363,33 @@ def solve_paraboloid(case: dict, output: Path, record, *, verification_context=N
                                                 (0.5, 0), (0.5, 0.5), (0, 0.5), (1/3, 1/3))])
         sign = np.sign(determinants[0, 0])
         if sign == 0 or np.any(sign*determinants <= 0) or np.any(denominator <= 0):
+            # Diagnose independently of the first element without changing the refusal above.
+            votes = np.sign(edges[:, 0, 0]*edges[:, 1, 1] - edges[:, 0, 1]*edges[:, 1, 0])
+            reference = int(np.sign(np.sum(votes)))
+            if reference:
+                bad = np.flatnonzero(np.any(reference*determinants <= 0, axis=0)
+                                     | (denominator <= 0))
+            else:
+                # Without a majority, identify only folds/zeros; do not blame an orientation.
+                bad = np.flatnonzero(((np.min(determinants, axis=0) <= 0)
+                                      & (np.max(determinants, axis=0) >= 0))
+                                     | (denominator <= 0))
+            index = int(bad[0]) if len(bad) else None
+            record({"event": "mesh_quality_failure", "phase": domain,
+                    "remesh_count": template.remesh_count,
+                    "diagnostic_reference_method": "majority_signed_corner_area",
+                    "diagnostic_reference_sign": reference or None,
+                    "orientation_ambiguous": reference == 0,
+                    "orientation_classes": {"positive": np.flatnonzero(votes > 0).tolist(),
+                                            "negative": np.flatnonzero(votes < 0).tolist(),
+                                            "degenerate": np.flatnonzero(votes == 0).tolist()}
+                        if reference == 0 else None,
+                    "bad_element_count": len(bad) if reference else None,
+                    "definite_invalid_elements": bad.tolist() if reference == 0 else None,
+                    "first_bad_element": index,
+                    "coordinates": triangles[index].tolist() if index is not None else None,
+                    "sampled_determinants": determinants[:, index].tolist()
+                        if index is not None else None})
             raise ValueError("folded or singular quadratic element")
         for field in ("velocity_x", "velocity_y", "pressure"):
             data = cache.get_data(field)
