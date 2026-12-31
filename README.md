@@ -85,3 +85,7 @@ Native execution requires separate resource admission, clean committed source
 and installed pyoomph at the exact pin. It writes an immutable manifest before
 field output. Neither implemented runner has a restart interface. The collapse
 example remains an envelope only, and its normal execution is refused.
+
+## Licence
+
+GPL-3.0, see `LICENSE`.
